@@ -215,7 +215,11 @@ def _google_contacts() -> dict:
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
-    except ImportError:
+    except ImportError as exc:
+        # Configured but not installed: every Google-only name silently becomes a
+        # number, so it is reported like a rejected token. pip install chatdb[google].
+        _google_error = f"ImportError: {exc} (install chatdb[google])"
+        print(f"messages-mcp: Google Contacts unavailable ({_google_error})", file=sys.stderr)
         return {}
 
     cfg = dotenv_values(GOOGLE_ENV)

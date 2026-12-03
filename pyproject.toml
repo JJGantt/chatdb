@@ -5,6 +5,10 @@ description = "Read and write macOS Messages straight out of chat.db"
 requires-python = ">=3.11"
 dependencies = ["pyobjc-framework-Cocoa", "requests"]
 
+[project.optional-dependencies]
+# Names from Google Contacts; without these only the local address book is read.
+google = ["python-dotenv", "google-auth", "google-api-python-client"]
+
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
