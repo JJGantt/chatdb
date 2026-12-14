@@ -61,3 +61,12 @@ the file. `attachments()` carries the `guid` to cache a result against, the
 `mime_type` to decide whether it is readable, and `filename`, the path on disk —
 which needs `expanduser` and may be empty for an attachment that was never
 downloaded. `get_thread` returns the same per message.
+
+## Refused conversations
+
+`send_message` refuses every conversation in `REFUSED_CHATS` (chat_identifier → name) with
+`RefusedChat` before anything reaches Messages, however the send is addressed, and checks once
+more at the AppleScript call. Only Jared lifts one. messages-mcp's README § Refused conversations
+has the rule and every sender it covers; `tests/test_refused_chats.py` tests each addressing form
+against a fake chat.db with AppleScript stubbed, and needs no Full Disk Access. Run it with the
+messages-mcp venv's python, `-m unittest discover -s tests`.

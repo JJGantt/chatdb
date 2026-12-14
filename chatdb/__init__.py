@@ -794,6 +794,78 @@ SEND_TO_HANDLE = """
     end run
 """
 
+# Conversations nothing may ever send to, by the user's standing instruction:
+# chat_identifier -> the conversation's name. Only he lifts one, by editing this.
+#
+# Refused before anything reaches Messages, however the send is addressed: the
+# conversation's chat_id; any other conversation carrying the same name, or a
+# group of exactly the same people (Messages can split one thread into two rows,
+# so the identifier alone is not enough); a `to` naming the identifier or the
+# name. A one-to-one send to one of its members is not refused: a handle reaches
+# only that person's own thread, never the group. The AppleScript call checks
+# the chat it is about to send into once more, so no path inside send_message
+# can get past this.
+REFUSED_CHATS = {
+    "chat81956748488973819": "Non-Local Family",
+}
+
+
+class RefusedChat(ValueError):
+    """A send addressed to a conversation in REFUSED_CHATS."""
+
+
+def _refusal(reason: str) -> RefusedChat:
+    return RefusedChat(f"refused: {reason}. Nothing may ever be sent to that "
+                       "conversation, by the user's standing instruction "
+                       "(chatdb REFUSED_CHATS)")
+
+
+def _participants(chat_rowid) -> frozenset:
+    return frozenset(_normalise(h) for (h,) in _query(
+        """select h.id from chat_handle_join j join handle h on h.ROWID = j.handle_id
+            where j.chat_id = ?""", (chat_rowid,)))
+
+
+def _refused_groups() -> list[frozenset]:
+    """The participant sets of every chat row of a refused conversation."""
+    marks = ",".join("?" * len(REFUSED_CHATS))
+    return [p for (rowid,) in _query(
+        f"select ROWID from chat where chat_identifier in ({marks})",
+        tuple(REFUSED_CHATS)) if (p := _participants(rowid))]
+
+
+def _check_chat(rowid, guid, display_name, identifier, style) -> None:
+    """RefusedChat if this chat row is, or stands for, a refused conversation."""
+    names = {n.casefold() for n in REFUSED_CHATS.values()}
+    if identifier in REFUSED_CHATS or any(
+            (guid or "").endswith(";" + i) for i in REFUSED_CHATS):
+        raise _refusal(f"chat {rowid} is {REFUSED_CHATS.get(identifier) or identifier!r}")
+    if display_name and display_name.strip().casefold() in names:
+        raise _refusal(f"chat {rowid} is named {display_name!r}")
+    if style == 43 and _participants(rowid) in _refused_groups():
+        raise _refusal(f"chat {rowid} has exactly the members of a refused conversation")
+
+
+def _check_address(to: str) -> None:
+    """RefusedChat if `to` names a refused conversation by identifier or name."""
+    folded = to.casefold()
+    for identifier, name in REFUSED_CHATS.items():
+        if identifier.casefold() in folded or name.casefold() in folded:
+            raise _refusal(f"{to!r} names {name!r}")
+
+
+def _send_to_chat(guid, payload, kind):
+    """The one call that sends into a conversation, checked again at the last moment."""
+    row = _query_one("select ROWID, guid, display_name, chat_identifier, style "
+                     "from chat where guid = ?", (guid,))
+    if row is None:
+        if any(guid.endswith(";" + i) for i in REFUSED_CHATS):
+            raise _refusal(f"chat guid {guid!r}")
+    else:
+        _check_chat(*row)
+    return _osascript(SEND_TO_CHAT, guid, payload, kind)
+
+
 # Messages attaches only files it can read, and that is not most of the disk. A
 # path in /tmp or ~/repos is not refused: the send returns cleanly and Messages
 # records an empty placeholder bubble with no file, marked delivered. Its own
@@ -872,6 +944,8 @@ def send_message(text: str | None = None, to: str | None = None,
     """
     if (to is None) == (chat_id is None):
         raise ValueError("pass exactly one of to or chat_id")
+    if to is not None:
+        _check_address(to)
     if service not in (None, "iMessage", "SMS"):
         raise ValueError("service must be 'iMessage' or 'SMS'")
     if not text and not files:
@@ -889,7 +963,8 @@ def send_message(text: str | None = None, to: str | None = None,
         if row is None:
             raise ValueError(f"no chat with id {chat_id}")
         guid, style, display_name, identifier = row
-        send = functools.partial(_osascript, SEND_TO_CHAT, guid)
+        _check_chat(chat_id, guid, display_name, identifier, style)
+        send = functools.partial(_send_to_chat, guid)
         target = {"chat_id": chat_id, "chat": display_name or identifier,
                   "is_group": style == 43}
         where = {"chat_id": chat_id}
@@ -897,7 +972,7 @@ def send_message(text: str | None = None, to: str | None = None,
         handle = _require_handle(to)
         existing = _one_to_one_chat(handle)
         if existing and service is None:
-            send = functools.partial(_osascript, SEND_TO_CHAT, existing[1])
+            send = functools.partial(_send_to_chat, existing[1])
         else:
             if service is None:
                 if "@" not in handle:
